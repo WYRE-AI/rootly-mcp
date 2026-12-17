@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Security
+
+- Bump vite to 8.4.3 (via lockfile refresh) to fix CVE-2026-140097 / GHSA-p4f5-76q4-ffq7 in the dev server (WYREAI-2194).
+
 ### Added
 - **Interactive incident card via MCP Apps (SEP-1865).** `rootly_incidents_get` results now render as an interactive card in MCP Apps hosts (Claude Desktop/web, and other hosts advertising the `io.modelcontextprotocol/ui` extension), instead of a wall of JSON:API. The card shows status, severity, kind, services, environments, teams, and the reporter as human-readable labels plus a created/started/mitigated/resolved timeline. Non-App hosts are unaffected: the tool's JSON payload is unchanged apart from a new `_card` field. The card is read-only — rootly-mcp has no incident-note/timeline-write tool, so no write action is offered.
   - The renderable tool advertises the UI via `_meta` (`ui/resourceUri`, plus the nested `ui.resourceUri` form) pointing at a new `ui://rootly/incident-card.html` resource served as `text/html;profile=mcp-app`. The card HTML is a self-contained vite single-file bundle embedded at build time (`src/generated/incident-card-html.ts`, committed), so it serves identically from stdio, Node HTTP, and the fs-less Cloudflare Workers runtime. The server now declares the `resources` capability and answers `resources/list` / `resources/read` (`src/resources.ts`).
