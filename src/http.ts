@@ -13,6 +13,7 @@ import { KNOWN_PLACEHOLDER_SECRETS, verifyS2sHeader, S2S_HEADER } from './s2s-ve
 // container deploys keep their existing bind. The secret value is never logged.
 // See src/s2s-verify.ts.
 
+const MIN_S2S_SECRET_LENGTH = 32;
 const LOOPBACK_HOST = '127.0.0.1';
 
 const MISSING_S2S_SECRET_ERROR =
@@ -23,6 +24,10 @@ const PLACEHOLDER_S2S_SECRET_ERROR =
   'Refusing to start HTTP transport: CONDUIT_S2S_SECRET is a known placeholder. ' +
   'Generate a secret with `openssl rand -hex 32` and set CONDUIT_S2S_SECRET to that value. ' +
   'MCP_ALLOW_INSECURE_DEV does not bypass a placeholder secret.';
+
+const SHORT_S2S_SECRET_ERROR =
+  `Refusing to start HTTP transport: CONDUIT_S2S_SECRET is shorter than ${MIN_S2S_SECRET_LENGTH} characters. ` +
+  'Generate a secret with `openssl rand -hex 32` and set CONDUIT_S2S_SECRET to that value.';
 
 const INSECURE_DEV_WARNING =
   'SECURITY WARNING: CONDUIT_S2S_SECRET is empty and MCP_ALLOW_INSECURE_DEV=1. ' +
@@ -55,13 +60,16 @@ function refuseStart(message: string): never {
 
 /**
  * Secret for X-Gateway-S2S on /mcp. Read at HTTP startup, not module load.
- * Empty is fail-closed unless MCP_ALLOW_INSECURE_DEV=1. A known placeholder
- * always refuses, including when the dev flag is set. The secret is never logged.
+ * Empty is fail-closed unless MCP_ALLOW_INSECURE_DEV=1. Short secrets and
+ * placeholders are always refused. The secret is never logged.
  */
 function resolveS2sSecret(): string {
   const secret = (process.env.CONDUIT_S2S_SECRET ?? '').trim();
   if (secret && KNOWN_PLACEHOLDER_SECRETS.has(secret.toLowerCase())) {
     refuseStart(PLACEHOLDER_S2S_SECRET_ERROR);
+  }
+  if (secret && secret.length < MIN_S2S_SECRET_LENGTH) {
+    refuseStart(SHORT_S2S_SECRET_ERROR);
   }
   if (secret) return secret;
 

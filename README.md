@@ -16,7 +16,7 @@ Conduit runs `rootly-mcp` as a container sidecar. The gateway signs every `/mcp`
 
 Set `CONDUIT_S2S_SECRET` and send a [valid signature](#http-authentication) in `X-Gateway-S2S` on every `/mcp` request. The image and Compose default to `AUTH_MODE=gateway`, which also requires `X-Rootly-Api-Token` on each request. For `AUTH_MODE=env`, set `ROOTLY_API_TOKEN`.
 
-The Node HTTP server refuses to start with a missing or placeholder secret. For local development only, `MCP_ALLOW_INSECURE_DEV=1` permits an empty secret and forces Node to listen on `127.0.0.1`. Placeholders are always refused.
+The Node HTTP server requires a secret of at least 32 characters after trimming whitespace. For local development only, `MCP_ALLOW_INSECURE_DEV=1` permits an empty secret and forces Node to listen on `127.0.0.1`. Placeholders and short secrets are always refused.
 
 ### Self-hosted Cloudflare Worker (not supported for production)
 
@@ -108,7 +108,7 @@ ROOTLY_API_TOKEN=your_token node dist/index.js
 
 ### 4. Run (HTTP streaming transport)
 
-`CONDUIT_S2S_SECRET` is required. If it is empty or a known placeholder (`changeme`, `change-me`, `secret`, `example`, `placeholder`, `replace-me`, `your-secret`, `your-s2s-secret`, `s2s-secret`, `replace-with-a-real-secret`), the HTTP server logs an error and exits non-zero. It never prints the secret.
+`CONDUIT_S2S_SECRET` is required. If it is empty, shorter than 32 characters after trimming whitespace, or a known placeholder (`changeme`, `change-me`, `secret`, `example`, `placeholder`, `replace-me`, `your-secret`, `your-s2s-secret`, `s2s-secret`, `replace-with-a-real-secret`), the HTTP server logs an error and exits non-zero. It never prints the secret.
 
 ```bash
 # Refuses to start until CONDUIT_S2S_SECRET is set. With a secret and no
@@ -164,8 +164,8 @@ Copy [`.env.example`](.env.example) and set the variables below.
 | `ROOTLY_API_TOKEN` | For stdio and `AUTH_MODE=env` | Rootly API token (Bearer). Gateway mode does not read this. |
 | `MCP_TRANSPORT` | No | `stdio` (default) or `http` |
 | `AUTH_MODE` | No | `gateway` (Docker image and Compose default) or `env`. Gateway mode requires `X-Rootly-Api-Token` on each `/mcp` request and never falls back to `ROOTLY_API_TOKEN`. `env` uses that variable after S2S auth succeeds. |
-| `CONDUIT_S2S_SECRET` | Yes for HTTP | Service-to-service secret. The HTTP server logs an error and exits non-zero when this is empty or a known placeholder. Compose will not start without it. Never commit a real value. |
-| `MCP_ALLOW_INSECURE_DEV` | No | Set to exactly `1` only for local development to start HTTP without `CONDUIT_S2S_SECRET`. The process logs a warning, does not enforce `X-Gateway-S2S`, and binds `127.0.0.1` only. A non-loopback `MCP_HTTP_HOST` is overridden and logged. A placeholder secret still refuses to start. |
+| `CONDUIT_S2S_SECRET` | Yes for HTTP | Service-to-service secret of at least 32 characters after trimming whitespace. The HTTP server logs an error and exits non-zero when this is empty or a known placeholder. Compose will not start without it. Never commit a real value. |
+| `MCP_ALLOW_INSECURE_DEV` | No | Set to exactly `1` only for local development to start HTTP without `CONDUIT_S2S_SECRET`. The process logs a warning, does not enforce `X-Gateway-S2S`, and binds `127.0.0.1` only. A non-loopback `MCP_HTTP_HOST` is overridden and logged. Node still refuses placeholders and short secrets. |
 | `MCP_HTTP_HOST` | No | Bind address when a secret is configured. Unset means `0.0.0.0`. The container image sets `0.0.0.0`. Ignored in favor of `127.0.0.1` when the insecure-dev bypass is on. |
 | `MCP_HTTP_PORT` | No | HTTP port. Defaults to `8080`. |
 | `LOG_LEVEL` | No | `debug`, `info`, `warn`, or `error`. Defaults to `info`. |
