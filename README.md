@@ -10,7 +10,7 @@ Uses **decision-tree navigation**: start with `rootly_navigate` to select a doma
 
 ### Behind Conduit (supported)
 
-Conduit runs `rootly-mcp` as a container sidecar. The gateway signs every `/mcp` request with `X-Gateway-S2S`, and the sidecar receives its own `CONDUIT_S2S_SECRET`. This is the supported production path.
+Conduit runs `rootly-mcp` as a container sidecar. The gateway signs every `/mcp` request with `X-Gateway-S2S`, and the sidecar receives its own `CONDUIT_S2S_SECRET`. Behind Conduit, CONDUIT_S2S_SECRET is the per-vendor key Conduit issues, not a shared master secret. This is the supported production path.
 
 ### Self-hosted Node container (supported, with S2S)
 
@@ -20,11 +20,11 @@ The Node HTTP server refuses to start with a missing or placeholder secret. For 
 
 ### Self-hosted Cloudflare Worker (not supported for production)
 
-The Worker entry (`src/worker.ts`, built as `dist/worker.js` for Wrangler) requires `CONDUIT_S2S_SECRET` as a Worker secret. Every `/mcp` request except OPTIONS preflight must carry a valid `X-Gateway-S2S` header signed with that secret. A missing or placeholder secret returns 503. A missing, invalid, or expired signature returns 401. For local development only, `MCP_ALLOW_INSECURE_DEV=1` permits an empty secret. It never overrides a configured secret or permits a placeholder.
+The Worker entry (`src/worker.ts`, built as `dist/worker.js` for Wrangler) requires `CONDUIT_S2S_SECRET` as a Worker secret. Every `/mcp` request except OPTIONS preflight must carry a valid `X-Gateway-S2S` header signed with that secret. A missing secret, a placeholder, or a secret shorter than 32 characters returns 503. A missing, invalid, or expired signature returns 401. For local development only, `MCP_ALLOW_INSECURE_DEV=1` permits an empty secret. It never overrides a configured secret or permits a short secret or placeholder.
 
 The Worker defaults to `AUTH_MODE=env` and uses the `ROOTLY_API_TOKEN` Worker secret for Rootly calls. With `AUTH_MODE=gateway`, send `X-Rootly-Api-Token` on each signed request. Both `/health` and `/healthz` stay open. OPTIONS returns 204.
 
-By default the Worker sends no `Access-Control-Allow-Origin` header. Set `CORS_ALLOWED_ORIGINS` to a comma-separated list of exact origins to echo a matching request origin with `Vary: Origin`. Wildcards are never allowed.
+By default the Worker sends no `Access-Control-Allow-Origin` header. Set `CORS_ALLOWED_ORIGINS` to a comma-separated list of exact origins to echo a matching request origin. With an allowlist configured, every response includes `Vary: Origin`. Wildcards are never allowed.
 
 ### Durable Objects
 
@@ -123,7 +123,7 @@ CONDUIT_S2S_SECRET="$CONDUIT_S2S_SECRET" \
 MCP_ALLOW_INSECURE_DEV=1 npm run start:http
 ```
 
-`/health` stays unauthenticated, does not require `X-Gateway-S2S`, and does not return the API token. The stdio transport does not use `CONDUIT_S2S_SECRET`.
+`/health` is a health check (no credentials required) and does not return the API token. The stdio transport does not use `CONDUIT_S2S_SECRET`.
 
 ### 5. Run with Docker
 

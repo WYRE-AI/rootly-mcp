@@ -94,10 +94,14 @@ function resolveListenHost(s2sSecret: string): string {
 }
 
 export async function startHttpServer(): Promise<HttpServer> {
+  const mode = process.env.AUTH_MODE || 'env';
+  if (mode !== 'env' && mode !== 'gateway') {
+    refuseStart('Invalid AUTH_MODE: expected "env" or "gateway".');
+  }
   const s2sSecret = resolveS2sSecret();
   const port = parseInt(process.env.MCP_HTTP_PORT || '8080', 10);
   const host = resolveListenHost(s2sSecret);
-  const isGatewayMode = process.env.AUTH_MODE === 'gateway';
+  const isGatewayMode = mode === 'gateway';
 
   const httpServer = createHttpServer(async (req, res) => {
     // Only the path is used, so parse against a fixed base rather than the

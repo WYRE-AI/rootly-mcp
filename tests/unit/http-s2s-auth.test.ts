@@ -13,7 +13,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startHttpServer } from '../../src/http.js';
 
-const S2S_SECRET = 's2s-do-not-log-7f3a';
+const S2S_SECRET = 's2s-do-not-log-7f3a-for-http-tests';
 const ENV_TOKEN = 'env-rootly-token-must-not-be-used';
 const HEADER_TOKEN = 'header-rootly-token';
 const PLACEHOLDER = 'replace-with-a-real-secret';
@@ -167,6 +167,16 @@ afterEach(async () => {
 });
 
 describe('HTTP startup', () => {
+  it('refuses to start with an unknown AUTH_MODE', async () => {
+    process.env.AUTH_MODE = 'unknown';
+    process.env.CONDUIT_S2S_SECRET = S2S_SECRET;
+    const stderr = captureStderr();
+    mockExit();
+    await expect(startHttpServer()).rejects.toThrow('process.exit:1');
+    expect(stderr.text()).toContain('Invalid AUTH_MODE: expected "env" or "gateway".');
+    assertNoSecrets(stderr.text());
+  });
+
   it('refuses to start when CONDUIT_S2S_SECRET is empty', async () => {
     const logs = captureStderr();
     const exitSpy = mockExit();
@@ -322,7 +332,7 @@ describe('HTTP /mcp authentication', () => {
         method: 'POST',
         path: '/mcp',
         headers: mcpHeaders({
-          'x-gateway-s2s': mintS2sHeader('wrong-secret'),
+          'x-gateway-s2s': mintS2sHeader('wrong-secret-for-http-signature-tests'),
           'x-rootly-api-token': HEADER_TOKEN,
         }),
         body: statusCall,
@@ -417,12 +427,12 @@ describe('HTTP /mcp authentication', () => {
 describe('HTTP AUTH_MODE=env', () => {
   beforeEach(() => {
     process.env.CONDUIT_S2S_SECRET = S2S_SECRET;
-    process.env.AUTH_MODE = 'env';
     process.env.ROOTLY_API_TOKEN = ENV_TOKEN;
     process.env.MCP_HTTP_HOST = '127.0.0.1';
   });
 
-  it('accepts a signed request that omits the vendor header and uses the env token', async () => {
+  it.each([undefined, '', 'env'])('uses the env token for signed requests with AUTH_MODE=%s', async (mode) => {
+    if (mode !== undefined) process.env.AUTH_MODE = mode;
     const server = await listen();
     const response = await sendHttp({
       port: server.port,

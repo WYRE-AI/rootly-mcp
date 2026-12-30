@@ -2,7 +2,7 @@
  * Stateless Rootly MCP over Streamable HTTP on Cloudflare Workers.
  * Except for OPTIONS, /mcp requires X-Gateway-S2S signed with CONDUIT_S2S_SECRET
  * in every auth mode. Only local development with MCP_ALLOW_INSECURE_DEV=1
- * permits an empty secret. Known placeholders always fail.
+ * permits an empty secret. Short secrets and known placeholders always fail.
  * Gateway mode requires X-Rootly-Api-Token per request. The default mode uses
  * ROOTLY_API_TOKEN. Health probes stay open and CORS origins require an exact match.
  */
@@ -11,6 +11,9 @@ import { createServer } from './server.js';
 import { KNOWN_PLACEHOLDER_SECRETS, S2S_HEADER, verifyS2sHeader } from './s2s-verify.js';
 import { logger } from './utils/logger.js';
 
+const MIN_S2S_SECRET_LENGTH = 32;
+
+/** Worker bindings: vendor credentials, AUTH_MODE, CONDUIT_S2S_SECRET, CORS_ALLOWED_ORIGINS and the local-development flag MCP_ALLOW_INSECURE_DEV. */
 export interface Env {
   ROOTLY_API_TOKEN?: string;
   AUTH_MODE?: string;
@@ -27,11 +30,16 @@ function withCors(response: Response, request: Request, env: Env): Response {
     'Content-Type, Accept, Authorization, X-Gateway-S2S, Mcp-Session-Id, MCP-Protocol-Version, X-Rootly-Api-Token');
   headers.set('Access-Control-Expose-Headers', 'Mcp-Session-Id');
   headers.delete('Access-Control-Allow-Origin');
-  const origin = request.headers.get('Origin');
-  if (origin && origin !== '*' &&
-      env.CORS_ALLOWED_ORIGINS?.split(',').some(entry => entry.trim() === origin)) {
-    headers.set('Access-Control-Allow-Origin', origin);
-    headers.append('Vary', 'Origin');
+  if (env.CORS_ALLOWED_ORIGINS) {
+    const vary = headers.get('Vary')?.split(',');
+    if (!vary?.some(field => field.trim().toLowerCase() === 'origin')) {
+      headers.append('Vary', 'Origin');
+    }
+    const origin = request.headers.get('Origin');
+    if (origin && origin !== '*' &&
+        env.CORS_ALLOWED_ORIGINS.split(',').some(entry => entry.trim() === origin)) {
+      headers.set('Access-Control-Allow-Origin', origin);
+    }
   }
   return new Response(response.body, {
     status: response.status,
@@ -63,7 +71,8 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
   }
 
   const secret = env.CONDUIT_S2S_SECRET?.trim() ?? '';
-  if (KNOWN_PLACEHOLDER_SECRETS.has(secret.toLowerCase()) ||
+  if ((secret.length > 0 && secret.length < MIN_S2S_SECRET_LENGTH) ||
+      KNOWN_PLACEHOLDER_SECRETS.has(secret.toLowerCase()) ||
       (!secret && env.MCP_ALLOW_INSECURE_DEV !== '1')) {
     return Response.json({ error: 'CONDUIT_S2S_SECRET is not configured with a real secret.' }, { status: 503 });
   }
@@ -73,7 +82,11 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     }, { status: 401 });
   }
 
-  const gateway = env.AUTH_MODE === 'gateway';
+  const mode = env.AUTH_MODE || 'env';
+  if (mode !== 'env' && mode !== 'gateway') {
+    return Response.json({ error: 'Invalid AUTH_MODE: expected "env" or "gateway".' }, { status: 400 });
+  }
+  const gateway = mode === 'gateway';
   const token = gateway ? request.headers.get('X-Rootly-Api-Token') ?? undefined : env.ROOTLY_API_TOKEN;
   if (gateway && !token) {
     return Response.json({
