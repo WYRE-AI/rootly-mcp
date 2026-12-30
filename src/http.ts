@@ -3,7 +3,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createServer } from './server.js';
 import { isConfigured } from './client.js';
 import { logger } from './utils/logger.js';
-import { verifyS2sHeader, S2S_HEADER } from './s2s-verify.js';
+import { KNOWN_PLACEHOLDER_SECRETS, verifyS2sHeader, S2S_HEADER } from './s2s-verify.js';
 
 // Conduit service-to-service auth (gateway#377 parity). HTTP startup fails
 // closed: an empty CONDUIT_S2S_SECRET, or a known placeholder, refuses to
@@ -12,20 +12,6 @@ import { verifyS2sHeader, S2S_HEADER } from './s2s-verify.js';
 // is always enforced and still honors MCP_HTTP_HOST (default 0.0.0.0) so
 // container deploys keep their existing bind. The secret value is never logged.
 // See src/s2s-verify.ts.
-
-/** Public example values. A copied placeholder must not verify as a real secret. */
-const KNOWN_PLACEHOLDER_SECRETS = new Set([
-  'replace-with-a-real-secret',
-  'your-s2s-secret',
-  'your-secret',
-  'changeme',
-  'change-me',
-  'placeholder',
-  'secret',
-  'example',
-  'replace-me',
-  's2s-secret',
-]);
 
 const LOOPBACK_HOST = '127.0.0.1';
 
@@ -108,10 +94,14 @@ function resolveListenHost(s2sSecret: string): string {
 }
 
 export async function startHttpServer(): Promise<HttpServer> {
+  const mode = process.env.AUTH_MODE || 'env';
+  if (mode !== 'env' && mode !== 'gateway') {
+    refuseStart('Invalid AUTH_MODE: expected "env" or "gateway".');
+  }
   const s2sSecret = resolveS2sSecret();
   const port = parseInt(process.env.MCP_HTTP_PORT || '8080', 10);
   const host = resolveListenHost(s2sSecret);
-  const isGatewayMode = process.env.AUTH_MODE === 'gateway';
+  const isGatewayMode = mode === 'gateway';
 
   const httpServer = createHttpServer(async (req, res) => {
     // Only the path is used, so parse against a fixed base rather than the
