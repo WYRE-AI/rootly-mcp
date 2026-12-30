@@ -1,48 +1,93 @@
+/**
+ * Stateless Rootly MCP over Streamable HTTP on Cloudflare Workers.
+ * Except for OPTIONS, /mcp requires X-Gateway-S2S signed with CONDUIT_S2S_SECRET
+ * in every auth mode. Only local development with MCP_ALLOW_INSECURE_DEV=1
+ * permits an empty secret. Known placeholders always fail.
+ * Gateway mode requires X-Rootly-Api-Token per request. The default mode uses
+ * ROOTLY_API_TOKEN. Health probes stay open and CORS origins require an exact match.
+ */
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { createServer } from './server.js';
+import { KNOWN_PLACEHOLDER_SECRETS, S2S_HEADER, verifyS2sHeader } from './s2s-verify.js';
 import { logger } from './utils/logger.js';
 
-interface Env {
-  ROOTLY_API_TOKEN: string;
+export interface Env {
+  ROOTLY_API_TOKEN?: string;
+  AUTH_MODE?: string;
+  CONDUIT_S2S_SECRET?: string;
+  MCP_ALLOW_INSECURE_DEV?: string;
+  CORS_ALLOWED_ORIGINS?: string;
   LOG_LEVEL?: string;
+}
+
+function withCors(response: Response, request: Request, env: Env): Response {
+  const headers = new Headers(response.headers);
+  headers.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+  headers.set('Access-Control-Allow-Headers',
+    'Content-Type, Accept, Authorization, X-Gateway-S2S, Mcp-Session-Id, MCP-Protocol-Version, X-Rootly-Api-Token');
+  headers.set('Access-Control-Expose-Headers', 'Mcp-Session-Id');
+  headers.delete('Access-Control-Allow-Origin');
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== '*' &&
+      env.CORS_ALLOWED_ORIGINS?.split(',').some(entry => entry.trim() === origin)) {
+    headers.set('Access-Control-Allow-Origin', origin);
+    headers.append('Vary', 'Origin');
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-
-    // Health check — unauthenticated
-    if (url.pathname === '/health') {
-      return new Response(
-        JSON.stringify({
-          status: 'ok',
-          transport: 'cloudflare-worker',
-          timestamp: new Date().toISOString(),
-        }),
-        { headers: { 'Content-Type': 'application/json' } }
-      );
-    }
-
-    if (url.pathname !== '/mcp') {
-      return new Response(JSON.stringify({ error: 'Not found', endpoints: ['/mcp', '/health'] }), {
-        status: 404,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-
-    // Stateless: one transport per request
-    const transport = new WebStandardStreamableHTTPServerTransport({
-      sessionIdGenerator: undefined, // stateless mode
-    });
-
-    // Thread the token through as a parameter rather than writing it to
-    // process.env — a process-global mutated per-request is a race under
-    // concurrent Worker invocations (same anti-pattern fixed this week in
-    // other conduit-prod vendor sidecars).
-    const server = createServer(env.ROOTLY_API_TOKEN);
-    await server.connect(transport);
-
-    logger.info('Cloudflare Worker handling request');
-    return transport.handleRequest(request);
+    return withCors(await handleRequest(request, env), request, env);
   },
-} satisfies ExportedHandler<Env>;
+};
+
+async function handleRequest(request: Request, env: Env): Promise<Response> {
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204 });
+
+  const { pathname } = new URL(request.url);
+  if (pathname === '/health' || pathname === '/healthz') {
+    return Response.json({
+      status: 'ok',
+      transport: 'cloudflare-worker',
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  if (pathname !== '/mcp') {
+    return Response.json({ error: 'Not found', endpoints: ['/mcp', '/health', '/healthz'] }, { status: 404 });
+  }
+
+  const secret = env.CONDUIT_S2S_SECRET?.trim() ?? '';
+  if (KNOWN_PLACEHOLDER_SECRETS.has(secret.toLowerCase()) ||
+      (!secret && env.MCP_ALLOW_INSECURE_DEV !== '1')) {
+    return Response.json({ error: 'CONDUIT_S2S_SECRET is not configured with a real secret.' }, { status: 503 });
+  }
+  if (secret && !verifyS2sHeader(request.headers.get(S2S_HEADER) ?? undefined, secret)) {
+    return Response.json({
+      error: 'Missing or invalid X-Gateway-S2S header: this endpoint only accepts requests signed by the gateway.',
+    }, { status: 401 });
+  }
+
+  const gateway = env.AUTH_MODE === 'gateway';
+  const token = gateway ? request.headers.get('X-Rootly-Api-Token') ?? undefined : env.ROOTLY_API_TOKEN;
+  if (gateway && !token) {
+    return Response.json({
+      error: 'Unauthorized: missing required gateway credential header x-rootly-api-token',
+    }, { status: 401 });
+  }
+
+  // Keep the token local to this request across concurrent Worker invocations.
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+  });
+  const server = createServer(token);
+  await server.connect(transport);
+
+  logger.info('Cloudflare Worker handling request');
+  return transport.handleRequest(request);
+}
